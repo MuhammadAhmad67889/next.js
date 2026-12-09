@@ -13,6 +13,23 @@ export type RelativeURL = {
   isRelative: boolean
 }
 
+// NextURL rewrites loopback hostnames to `localhost` (see
+// REGEX_LOCALHOST_HOSTNAME in server/web/next-url.ts), while the router
+// builds its base URL from the bind address, which may be `127.0.0.1`
+// or `[::1]`. Treat those spellings as the same origin so a rewrite to
+// the server itself stays internal instead of being proxied back in.
+const REGEX_LOCALHOST_HOSTNAME =
+  /^(?:127(?:\.(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)){3}|\[::1\]|localhost)$/
+
+function normalizeLoopbackOrigin(url: URL): string {
+  if (!REGEX_LOCALHOST_HOSTNAME.test(url.hostname)) {
+    return url.origin
+  }
+  const normalized = new URL(url.href)
+  normalized.hostname = 'localhost'
+  return normalized.origin
+}
+
 export function parseRelativeURL(
   url: string | URL,
   base: string | URL
@@ -20,12 +37,16 @@ export function parseRelativeURL(
   const baseURL = typeof base === 'string' ? new URL(base) : base
   const relative = new URL(url, base)
 
-  // The URL is relative if the origin is the same as the base URL.
-  const isRelative = relative.origin === baseURL.origin
+  // The URL is relative if the origin is the same as the base URL,
+  // counting loopback spellings as the same origin.
+  const isRelative =
+    normalizeLoopbackOrigin(relative) === normalizeLoopbackOrigin(baseURL)
 
   return {
     url: isRelative
-      ? relative.toString().slice(baseURL.origin.length)
+      ? // Slice off the resolved URL's own origin, which may use a
+        // different loopback spelling than the base URL.
+        relative.toString().slice(relative.origin.length)
       : relative.toString(),
     isRelative,
   }
